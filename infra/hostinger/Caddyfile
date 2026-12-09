@@ -1,0 +1,23 @@
+# Só usado com: docker compose --profile caddy up -d
+# O domínio precisa já apontar (registro A) para o IP da VPS.
+
+{$DOMINIO} {
+	# Avisos ao vivo (SSE): conexão longa, sem compressão e sem acumular resposta.
+	@aovivo path /api/eventos
+	handle @aovivo {
+		reverse_proxy crm:3000 {
+			flush_interval -1
+			transport http {
+				read_timeout 1h
+			}
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		request_body {
+			max_size 26MB
+		}
+		reverse_proxy crm:3000
+	}
+}

@@ -1,0 +1,6 @@
+# Scripts e Dockerfiles rodam em Linux: precisam de quebra de linha LF mesmo
+# quando o repositório é copiado de uma máquina Windows.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf
+Caddyfile text eol=lf

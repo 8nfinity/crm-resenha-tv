@@ -20,3 +20,8 @@ infra/.env
 
 # Arquivos do leitor de PDF, copiados de node_modules (scripts/copiar-pdfjs.mjs)
 /public/pdfjs/
+
+# Hostinger: dados locais da VPS (backups, dumps) e o .env com segredos
+infra/hostinger/data/
+infra/hostinger/.env
+*.dump

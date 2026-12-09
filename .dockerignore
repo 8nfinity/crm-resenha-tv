@@ -1,0 +1,22 @@
+# Fora da imagem: segredos, dependências (reinstaladas no build), resultados de
+# compilação e dados locais. O que entra é só o código.
+.git
+.github
+.env
+.env.*
+!.env.example
+node_modules
+.next
+lib/generated
+tsconfig.tsbuildinfo
+next-env.d.ts
+docs
+infra/hostinger/data
+infra/hostinger/.env*
+infra/data
+*.log
+*.dump
+*.bak
+.vscode
+.claude
+iniciar.bat

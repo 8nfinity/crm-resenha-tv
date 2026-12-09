@@ -1,0 +1,214 @@
+# CRM + Evolution + Postgres numa VPS da Hostinger (KVM 1: 1 vCPU, 4 GB).
+#
+# Substitui a Railway (CRM e Evolution) e o Supabase (banco). Leia o README.md
+# desta pasta antes de subir.
+#
+# O banco é UM só, como no Supabase: o schema `public` é do CRM e o schema
+# `evolution_api` é da Evolution. O CRM lê tabelas da Evolution direto
+# (lib/conferencia-etiquetas.ts), então os dois precisam estar no mesmo banco.
+#
+# Convive com outro sistema na mesma máquina: nada aqui publica a porta 80/443
+# (o Caddy é opcional, perfil "caddy") e o CRM só escuta em 127.0.0.1.
+
+name: crm-resenha
+
+x-log: &log
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17-bookworm # versão do Supabase (17). Debian, não alpine: tem o locale en_US igual ao do Supabase (ordem alfabética dos nomes)
+    restart: always
+    environment:
+      POSTGRES_USER: crm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: crm
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.utf8"
+    # timezone=UTC de propósito: o Supabase roda em UTC, e as consultas de
+    # métricas (lib/metrics.ts) foram escritas e testadas assim. NÃO passe TZ
+    # para este container: o initdb usaria o fuso de Brasília.
+    command: >
+      postgres
+      -c timezone=UTC
+      -c shared_buffers=128MB
+      -c effective_cache_size=512MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=64MB
+      -c max_connections=60
+      -c log_min_duration_statement=3000
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm -d crm"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+    <<: *log
+
+  # Aplica as migrations do CRM e termina. O CRM só sobe depois que ele conclui.
+  migrar:
+    image: ${CRM_IMAGE:-crm-resenha:local}
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://crm:${POSTGRES_PASSWORD}@postgres:5432/crm
+      DIRECT_URL: postgresql://crm:${POSTGRES_PASSWORD}@postgres:5432/crm
+    mem_limit: 512m
+    <<: *log
+
+  crm:
+    image: ${CRM_IMAGE:-crm-resenha:local}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    init: true
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrar:
+        condition: service_completed_successfully
+    # Só variáveis que você definiu no .env (as opcionais ficam comentadas lá:
+    # uma variável vazia valeria como "definida" e quebraria os padrões do código).
+    env_file: .env
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      DATABASE_URL: postgresql://crm:${POSTGRES_PASSWORD}@postgres:5432/crm
+      DIRECT_URL: postgresql://crm:${POSTGRES_PASSWORD}@postgres:5432/crm
+      DATABASE_SSL: "false" # banco na mesma rede interna; sem TLS
+      EVOLUTION_API_URL: http://evolution:8080
+      WEBHOOK_BASE_URL: http://crm:3000
+      APP_URL: https://${DOMINIO:?defina DOMINIO no .env}
+    ports:
+      # Só a própria máquina alcança. O HTTPS fica com o proxy da frente
+      # (o que você já usa na VPS, ou o Caddy deste compose).
+      - "127.0.0.1:${CRM_PORTA:-3000}:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/saude').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    mem_limit: 640m
+    <<: *log
+
+  evolution:
+    # A imagem oficial 2.3.7 com a correção da chave das etiquetas (a mesma da Railway).
+    build:
+      context: ../evolution-railway
+    image: crm-resenha-evolution:2.3.7
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?defina EVOLUTION_API_KEY no .env}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "true"
+
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://crm:${POSTGRES_PASSWORD}@postgres:5432/crm?schema=evolution_api
+      DATABASE_CONNECTION_CLIENT_NAME: evolution_exchange
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      DATABASE_SAVE_MESSAGE_UPDATE: "true"
+      DATABASE_SAVE_DATA_CONTACTS: "true"
+      DATABASE_SAVE_DATA_CHATS: "true"
+      DATABASE_SAVE_DATA_LABELS: "true"
+      DATABASE_SAVE_DATA_HISTORIC: "true"
+      DATABASE_SAVE_IS_ON_WHATSAPP: "true"
+      DATABASE_SAVE_IS_ON_WHATSAPP_DAYS: "7"
+      DATABASE_DELETE_MESSAGE: "true"
+
+      # Sem Redis, como na Railway: cache na memória do próprio processo.
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+
+      # Os eventos que o CRM recebe são escolhidos por instância (setWebhook em
+      # lib/evolution/client.ts); o webhook global fica desligado.
+      WEBHOOK_GLOBAL_ENABLED: "false"
+      WEBHOOK_REQUEST_TIMEOUT_MS: "60000"
+      WEBHOOK_RETRY_MAX_ATTEMPTS: "10"
+      WEBHOOK_RETRY_INITIAL_DELAY_SECONDS: "5"
+      WEBHOOK_RETRY_USE_EXPONENTIAL_BACKOFF: "true"
+      WEBHOOK_RETRY_MAX_DELAY_SECONDS: "300"
+      WEBHOOK_RETRY_JITTER_FACTOR: "0.2"
+      WEBHOOK_RETRY_NON_RETRYABLE_STATUS_CODES: "400,401,403,404,422"
+
+      CONFIG_SESSION_PHONE_CLIENT: CRM Resenha TV
+      CONFIG_SESSION_PHONE_NAME: Chrome
+      QRCODE_LIMIT: "10"
+      DEL_INSTANCE: "false"
+      LOG_LEVEL: ERROR,WARN
+      LOG_BAILEYS: error
+      EVENT_EMITTER_MAX_LISTENERS: "50"
+      CORS_ORIGIN: "*"
+      TELEMETRY_ENABLED: "false"
+      TZ: ${TZ:-America/Sao_Paulo}
+    volumes:
+      # Arquivos da sessão do WhatsApp. Sem este volume, cada reinício pede QR de novo.
+      - evolution_instances:/evolution/instances
+    # Sem portas publicadas: só o CRM (pela rede interna) fala com ela.
+    mem_limit: 640m
+    <<: *log
+
+  # Cópia diária do banco inteiro (CRM + Evolution), mantendo os últimos dias.
+  # Ela fica NA MESMA máquina: copie para fora também (README, "Backup").
+  backup:
+    image: postgres:17-bookworm
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_DIAS: ${BACKUP_DIAS:-14}
+    volumes:
+      - ./data/backups:/backups
+      - ./backup-loop.sh:/backup-loop.sh:ro
+    entrypoint: ["sh", "/backup-loop.sh"]
+    mem_limit: 128m
+    <<: *log
+
+  # HTTPS automático (Let's Encrypt). OPCIONAL: só use se a VPS NÃO tiver outro
+  # programa nas portas 80/443. Ligue com: docker compose --profile caddy up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: always
+    depends_on:
+      - crm
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+    <<: *log
+
+volumes:
+  pgdata:
+  evolution_instances:
+  caddy_data:
+  caddy_config:
