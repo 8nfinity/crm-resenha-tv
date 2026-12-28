@@ -5,8 +5,10 @@ import { CalendarPlus, Check, CheckCheck, Pencil, Trash2 } from "lucide-react";
 import { EditarAtividade } from "@/components/editar-atividade";
 import {
   dataHora,
-  diaSemanaHora,
+  formatarPeriodo,
   juntarDataHora,
+  periodoInicial,
+  periodoParaISO,
   numerarFollowUps,
   chaveDoTipo,
   ordinalFollowUp,
@@ -18,6 +20,7 @@ import {
 } from "@/lib/atividades";
 import { SeletorDeTipo, useTiposProprios } from "@/components/tipos-atividade";
 import { SeletorDePessoa, useEquipe } from "@/components/equipe";
+import { PeriodoAtividade } from "@/components/periodo-atividade";
 import { cn } from "@/lib/utils";
 
 export type AtividadeDoLead = {
@@ -28,6 +31,8 @@ export type AtividadeDoLead = {
   title: string | null;
   notes?: string | null;
   dueAt: string | null;
+  /** Fim do compromisso, quando tem. */
+  endAt?: string | null;
   doneAt: string | null;
   createdAt: string;
   createdBy?: { id: string; name: string } | null;
@@ -64,8 +69,8 @@ export function AtividadesLead({
   const [tipo, setTipo] = useState<string>("FOLLOW_UP");
   const { proprios, recarregar } = useTiposProprios();
   const [titulo, setTitulo] = useState("");
-  const [data, setData] = useState(sugestao.data);
-  const [horaStr, setHoraStr] = useState(sugestao.hora);
+  const [periodo, setPeriodo] = useState(() => periodoInicial(null, null, sugestao));
+  const { data, hora: horaStr } = periodo;
   const equipe = useEquipe();
   // De saída: o responsável pelo lead; sem ele, quem está marcando.
   const [escolhido, setEscolhido] = useState<string | null>(null);
@@ -74,9 +79,14 @@ export function AtividadesLead({
   const [erro, setErro] = useState<string | null>(null);
 
   async function criar(jaFeita: boolean) {
-    const dueAt = jaFeita ? null : juntarDataHora(data, horaStr);
+    const { dueAt: inicio, endAt: fim, erro: erroPeriodo } = periodoParaISO(periodo);
+    const dueAt = jaFeita ? null : inicio;
     if (!jaFeita && !dueAt) {
       setErro("Escolha a data do compromisso.");
+      return;
+    }
+    if (!jaFeita && erroPeriodo) {
+      setErro(erroPeriodo);
       return;
     }
     setSalvando(true);
@@ -91,7 +101,7 @@ export function AtividadesLead({
         })(),
         title: titulo.trim() || undefined,
         assignedToId: responsavel || null,
-        ...(jaFeita ? { doneAt: new Date().toISOString() } : { dueAt }),
+        ...(jaFeita ? { doneAt: new Date().toISOString() } : { dueAt, ...(fim ? { endAt: fim } : {}) }),
       }),
     }).catch(() => null);
     setSalvando(false);
@@ -156,29 +166,13 @@ export function AtividadesLead({
           className="mt-3 w-full rounded-md bg-[var(--color-surface)] px-3 py-2 text-sm outline-none placeholder:text-[var(--color-muted)] focus:ring-1 focus:ring-[var(--color-accent)]"
         />
 
-        <div className="mt-2 flex gap-2">
-          <label className="flex-1">
-            <span className="mb-1 block text-[10px] uppercase tracking-wide text-[var(--color-muted)]">
-              Data
-            </span>
-            <input
-              type="date"
-              value={data}
-              onChange={(e) => setData(e.target.value)}
-              className="w-full rounded-md bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-            />
-          </label>
-          <label className="w-28">
-            <span className="mb-1 block text-[10px] uppercase tracking-wide text-[var(--color-muted)]">
-              Hora
-            </span>
-            <input
-              type="time"
-              value={horaStr}
-              onChange={(e) => setHoraStr(e.target.value)}
-              className="w-full rounded-md bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-            />
-          </label>
+        <div className="mt-2">
+          <PeriodoAtividade
+            valor={periodo}
+            onChange={setPeriodo}
+            rotulos
+            campo="w-full rounded-md bg-[var(--color-surface)] px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+          />
         </div>
 
         <label className="mt-2 block">
@@ -347,7 +341,7 @@ function Item({
           {a.dueAt && (
             <div>
               <dt className="inline">Para: </dt>
-              <dd className="inline font-medium text-[var(--color-text)]">{diaSemanaHora(a.dueAt)}</dd>
+              <dd className="inline font-medium text-[var(--color-text)]">{formatarPeriodo(a.dueAt, a.endAt)}</dd>
             </div>
           )}
           {a.doneAt && (

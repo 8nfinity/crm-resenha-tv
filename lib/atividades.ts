@@ -152,6 +152,94 @@ export function juntarDataHora(data: string, horaStr: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** Duração padrão de um compromisso novo, em minutos. */
+export const DURACAO_PADRAO_MIN = 30;
+
+/** Hora de fim sugerida: o início + 30 min ("09:00" → "09:30"). Em ISO. */
+export function fimPadrao(inicioISO: string, minutos = DURACAO_PADRAO_MIN): string {
+  return new Date(new Date(inicioISO).getTime() + minutos * 60_000).toISOString();
+}
+
+/** O fim vale? Sem fim sempre vale; com fim, precisa ser depois do início. */
+export function fimValido(inicioISO: string | null, fimISO: string | null): boolean {
+  if (!fimISO) return true;
+  if (!inicioISO) return false;
+  return new Date(fimISO).getTime() > new Date(inicioISO).getTime();
+}
+
+/**
+ * O período do compromisso para leitura:
+ *   "qui., 24/12 às 14:00"               (só início)
+ *   "qui., 24/12 às 14:00 – 15:30"       (mesmo dia)
+ *   "qui., 24/12 às 14:00 – sex., 25/12 às 10:00"  (termina em outro dia)
+ */
+export function formatarPeriodo(inicioISO: string | Date, fimISO?: string | Date | null): string {
+  const inicio = diaSemanaHora(inicioISO);
+  if (!fimISO) return inicio;
+  const fim = new Date(fimISO);
+  if (fim.getTime() <= new Date(inicioISO).getTime()) return inicio;
+  return chaveDia(inicioISO) === chaveDia(fim) ? `${inicio} – ${hora(fim)}` : `${inicio} – ${diaSemanaHora(fim)}`;
+}
+
+/** Os quatro campos do formulário de período: data e hora do início, hora e data do fim. */
+export type Periodo = { data: string; hora: string; fimHora: string; fimData: string };
+
+/** "14:30" no fuso local, no formato do <input type="time">. */
+function horaInput(d: Date): string {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Período do formulário a partir de uma atividade; sem início, usa o padrão dado. */
+export function periodoInicial(
+  inicioISO: string | null | undefined,
+  fimISO: string | null | undefined,
+  padrao: { data: string; hora: string },
+): Periodo {
+  if (!inicioISO) return { data: padrao.data, hora: padrao.hora, fimHora: "", fimData: padrao.data };
+  const ini = new Date(inicioISO);
+  const fim = fimISO ? new Date(fimISO) : null;
+  return {
+    data: chaveDia(ini),
+    hora: horaInput(ini),
+    fimHora: fim ? horaInput(fim) : "",
+    fimData: fim ? chaveDia(fim) : chaveDia(ini),
+  };
+}
+
+/**
+ * Do formulário para o que a API recebe. Sem hora de fim, não há fim. Fim que
+ * não vem depois do início devolve o erro em português, para a tela mostrar.
+ */
+export function periodoParaISO(p: Periodo): { dueAt: string | null; endAt: string | null; erro: string | null } {
+  const dueAt = juntarDataHora(p.data, p.hora);
+  if (!p.fimHora) return { dueAt, endAt: null, erro: null };
+  const endAt = dueAt ? juntarDataHora(p.fimData || p.data, p.fimHora) : null;
+  if (dueAt && endAt && !fimValido(dueAt, endAt)) return { dueAt, endAt: null, erro: "O fim precisa ser depois do início." };
+  return { dueAt, endAt, erro: null };
+}
+
+/**
+ * Mudou o início: o fim anda junto, mantendo a duração (30 min se o fim atual
+ * não faz sentido). Sem hora de fim, a data do fim só acompanha a do início.
+ */
+export function moverInicio(atual: Periodo, novo: { data: string; hora: string }): Periodo {
+  if (!atual.fimHora) return { ...atual, ...novo, fimData: novo.data };
+  const antes = juntarDataHora(atual.data, atual.hora);
+  const fimAntes = juntarDataHora(atual.fimData || atual.data, atual.fimHora);
+  const depois = juntarDataHora(novo.data, novo.hora);
+  if (!depois) return { ...atual, ...novo };
+  const minutos = antes && fimAntes ? duracaoMin(antes, fimAntes) ?? DURACAO_PADRAO_MIN : DURACAO_PADRAO_MIN;
+  const fim = new Date(fimPadrao(depois, minutos));
+  return { ...novo, fimHora: horaInput(fim), fimData: chaveDia(fim) };
+}
+
+/** Duração em minutos entre início e fim; nula sem fim (ou fim inválido). */
+export function duracaoMin(inicioISO: string | Date | null, fimISO: string | Date | null | undefined): number | null {
+  if (!inicioISO || !fimISO) return null;
+  const min = (new Date(fimISO).getTime() - new Date(inicioISO).getTime()) / 60_000;
+  return min > 0 ? min : null;
+}
+
 /**
  * Número de cada follow-up do lead: 1º, 2º, 3º…
  *

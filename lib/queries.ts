@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { describeScore } from "@/lib/scoring";
 import type { DealCard, StageColumn, StoredScoreFactors } from "@/lib/types";
 import { formatPhone } from "@/lib/evolution/parse";
+import { ehJidManual } from "@/lib/cadastro-lead";
 import { lerValores, listarCampos, type Campo } from "@/lib/custom-fields";
 import { nomeDaAtividade, sinalDoLead } from "@/lib/atividades";
 
@@ -124,6 +125,7 @@ export async function getDealCards(campos?: Campo[], pipelineId?: string): Promi
             phone: true,
             waJid: true,
             profilePicUrl: true,
+            empresa: true,
           },
         },
       },
@@ -187,6 +189,8 @@ export async function getDealCards(campos?: Campo[], pipelineId?: string): Promi
         name: contactName(deal.contact),
         phone: formatPhone(deal.contact.phone),
         profilePicUrl: deal.contact.profilePicUrl,
+        empresa: deal.contact.empresa,
+        manual: ehJidManual(deal.contact.waJid),
       },
       owner: deal.owner,
       account: {
@@ -299,7 +303,7 @@ export async function getDealDetail(dealId: string) {
     contact: { ...contactSemMensagens, phone: formatPhone(contactSemMensagens.phone) },
     messages,
     labelEvents,
-    displayName: contactName(contact),
+    displayName: deal.title ?? contactName(contact),
     scoreSummary: stored.summary || describeScore(deal.score),
     scoreFactors: stored.factors,
     valueNumber: deal.value ? Number(deal.value) : null,

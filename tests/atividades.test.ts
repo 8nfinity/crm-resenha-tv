@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chaveDia, juntarDataHora, rotuloTipo, situacao } from "../lib/atividades";
+import { chaveDia, duracaoMin, moverInicio, periodoInicial, periodoParaISO, fimPadrao, fimValido, formatarPeriodo, juntarDataHora, rotuloTipo, situacao } from "../lib/atividades";
 
 const agora = new Date(2026, 8, 29, 14, 0); // 29/09/2026 14:00, fuso local
 
@@ -75,4 +75,58 @@ test("tipos próprios: chave única, ordem dos botões e o que gravar", async ()
   assert.equal(corDaChave("k:a1", proprios), "#f97316");
   assert.equal(rotuloTipoNumerado("OTHER", null, "Avaliação"), "Avaliação");
   assert.equal(rotuloTipoNumerado("FOLLOW_UP", 2), "2º follow-up");
+});
+
+test("fim padrão é o início + 30 minutos", () => {
+  const ini = new Date(2026, 11, 24, 14, 0).toISOString();
+  const fim = new Date(fimPadrao(ini));
+  assert.equal(fim.getHours(), 14);
+  assert.equal(fim.getMinutes(), 30);
+});
+
+test("fim só vale se vier depois do início (sem fim, vale)", () => {
+  const ini = new Date(2026, 11, 24, 14, 0).toISOString();
+  assert.equal(fimValido(ini, null), true);
+  assert.equal(fimValido(ini, new Date(2026, 11, 24, 15, 0).toISOString()), true);
+  assert.equal(fimValido(ini, ini), false);
+  assert.equal(fimValido(ini, new Date(2026, 11, 24, 13, 0).toISOString()), false);
+  assert.equal(fimValido(null, ini), false);
+});
+
+test("período: só início, mesmo dia e outro dia", () => {
+  const ini = new Date(2026, 11, 24, 14, 0);
+  assert.match(formatarPeriodo(ini), /14:00$/);
+  assert.match(formatarPeriodo(ini, new Date(2026, 11, 24, 15, 30)), /14:00 – 15:30$/);
+  const outro = formatarPeriodo(ini, new Date(2026, 11, 25, 10, 0));
+  assert.match(outro, /14:00 – .*25\/12.* 10:00$/);
+  // Fim inválido (antes do início) é ignorado.
+  assert.match(formatarPeriodo(ini, new Date(2026, 11, 24, 13, 0)), /14:00$/);
+});
+
+test("duração em minutos", () => {
+  const ini = new Date(2026, 11, 24, 14, 0);
+  assert.equal(duracaoMin(ini, new Date(2026, 11, 24, 15, 30)), 90);
+  assert.equal(duracaoMin(ini, null), null);
+  assert.equal(duracaoMin(ini, ini), null);
+});
+
+test("período do formulário: sem hora de fim não há fim; fim antes do início dá erro", () => {
+  const p = periodoInicial(null, null, { data: "2026-12-24", hora: "09:00" });
+  assert.equal(periodoParaISO(p).endAt, null);
+  assert.equal(periodoParaISO(p).erro, null);
+  const r = periodoParaISO({ ...p, fimHora: "08:00" });
+  assert.equal(r.endAt, null);
+  assert.match(r.erro ?? "", /fim precisa ser depois/);
+  const ok = periodoParaISO({ ...p, fimHora: "10:30" });
+  assert.equal(duracaoMin(ok.dueAt, ok.endAt), 90);
+});
+
+test("mover o início leva o fim junto, mantendo a duração", () => {
+  const p = { data: "2026-12-24", hora: "14:00", fimHora: "15:30", fimData: "2026-12-24" };
+  const m = moverInicio(p, { data: "2026-12-26", hora: "10:00" });
+  assert.deepEqual(m, { data: "2026-12-26", hora: "10:00", fimHora: "11:30", fimData: "2026-12-26" });
+  // Sem fim: a data do fim só acompanha.
+  const s = moverInicio({ data: "2026-12-24", hora: "14:00", fimHora: "", fimData: "2026-12-24" }, { data: "2026-12-25", hora: "14:00" });
+  assert.equal(s.fimHora, "");
+  assert.equal(s.fimData, "2026-12-25");
 });

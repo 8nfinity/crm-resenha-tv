@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emailValido, lerValor, normalizarTelefone } from "../lib/cadastro-lead";
+import { dataDeFechamento, ehJidManual, emailValido, jidManual, lerProbabilidade, lerValor, linhasPreenchidas, normalizarTelefone } from "../lib/cadastro-lead";
 
 test("cadastro: telefone brasileiro em qualquer formato vira 55 + DDD + número", () => {
   assert.equal(normalizarTelefone("(51) 98540-9366"), "5551985409366");
@@ -32,4 +32,31 @@ test("cadastro: valor em reais, no jeito brasileiro de escrever", () => {
   assert.equal(lerValor("2.500"), 2500);
   assert.equal(lerValor("1500"), 1500);
   assert.ok(Number.isNaN(lerValor("dez reais") as number));
+});
+
+test("cadastro: probabilidade de 0 a 100", () => {
+  assert.equal(lerProbabilidade(""), null);
+  assert.equal(lerProbabilidade("70"), 70);
+  assert.equal(lerProbabilidade(" 70 % "), 70);
+  assert.equal(lerProbabilidade("0"), 0);
+  assert.ok(Number.isNaN(lerProbabilidade("101") as number));
+  assert.ok(Number.isNaN(lerProbabilidade("7,5") as number));
+});
+
+test("cadastro: data de fechamento esperada e linhas preenchidas", () => {
+  assert.equal(dataDeFechamento("2026-12-31")?.toISOString(), "2026-12-31T12:00:00.000Z");
+  assert.equal(dataDeFechamento("31/12/2026"), null);
+  assert.equal(dataDeFechamento(""), null);
+  assert.deepEqual(
+    linhasPreenchidas([
+      { valor: " 51 98540-9366 ", tipo: "Celular" },
+      { valor: "  ", tipo: "Casa" },
+    ]),
+    [{ valor: "51 98540-9366", tipo: "Celular" }],
+  );
+});
+
+test("cadastro: lead sem telefone usa um identificador próprio", () => {
+  assert.equal(ehJidManual(jidManual("abc")), true);
+  assert.equal(ehJidManual("5551985409366@s.whatsapp.net"), false);
 });

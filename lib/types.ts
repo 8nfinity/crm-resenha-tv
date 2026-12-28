@@ -15,6 +15,10 @@ export type DealCard = {
     name: string;
     phone: string | null;
     profilePicUrl: string | null;
+    /** Organização (cadastro manual). */
+    empresa: string | null;
+    /** Lead cadastrado sem telefone: não tem WhatsApp. */
+    manual: boolean;
   };
   /** Pessoa do time responsável pelo lead. */
   owner: { id: string; name: string } | null;

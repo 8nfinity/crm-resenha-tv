@@ -24,8 +24,11 @@ import type { AtividadeCalendario } from "@/lib/calendario";
 import {
   chaveDia,
   dataHora,
+  duracaoMin,
+  formatarPeriodo,
   hora,
-  juntarDataHora,
+  periodoInicial,
+  periodoParaISO,
   rotuloTipo,
   nomeDaAtividade,
   ordinalFollowUp,
@@ -39,6 +42,7 @@ import {
 import { SeletorDeTipo, useTiposProprios } from "@/components/tipos-atividade";
 import { DealPanel } from "@/components/kanban/deal-panel";
 import { EditarAtividade } from "@/components/editar-atividade";
+import { PeriodoAtividade } from "@/components/periodo-atividade";
 import { useEquipe } from "@/components/equipe";
 import {
   FILTROS_LISTA_PADRAO,
@@ -87,7 +91,10 @@ function guardar(chave: string, valor: unknown) {
 
 const HORA_PX = 48;
 /** Atividade não tem duração; na grade ela ocupa um bloco de 1 hora. */
+/** Duração do bloco na grade quando a atividade não tem hora de fim. */
 const DURACAO_MIN = 60;
+/** Menor altura de um bloco na grade (um compromisso curto continua clicável). */
+const DURACAO_VISUAL_MIN = 30;
 
 /** Tipo para gravar, sem mandar kindId vazio nos tipos fixos. */
 const semNulo = (t: { type: string; kindId: string | null }) => (t.kindId ? t : { type: t.type });
@@ -641,6 +648,13 @@ function Chip({ a, onAbrir }: { a: AtividadeCalendario; onAbrir: (id: string) =>
  */
 const horarioNaGrade = (a: AtividadeCalendario) => a.dueAt ?? a.doneAt;
 
+/** Quanto o bloco ocupa na grade: a duração real (início → fim), ou 1 h sem fim; termina no fim do dia. */
+function duracaoNaGrade(a: AtividadeCalendario, inicioMin: number): number {
+  const real = a.dueAt ? duracaoMin(a.dueAt, a.endAt) : null;
+  const dur = Math.max(real ?? DURACAO_MIN, DURACAO_VISUAL_MIN);
+  return Math.min(dur, 24 * 60 - inicioMin);
+}
+
 /** Distribui atividades sobrepostas lado a lado, como o Google faz. */
 function emColunas(itens: AtividadeCalendario[]) {
   const comHora = itens
@@ -648,7 +662,8 @@ function emColunas(itens: AtividadeCalendario[]) {
     .map((a) => {
       const d = new Date(horarioNaGrade(a)!);
       const inicio = d.getHours() * 60 + d.getMinutes();
-      return { a, inicio, fim: inicio + DURACAO_MIN, coluna: 0, colunas: 1 };
+      const duracao = duracaoNaGrade(a, inicio);
+      return { a, inicio, duracao, fim: inicio + duracao, coluna: 0, colunas: 1 };
     })
     .sort((x, y) => x.inicio - y.inicio);
 
@@ -761,7 +776,7 @@ function VisaoGrade({
                   />
                 ))}
 
-                {blocos.map(({ a, inicio, colunas, coluna }) => {
+                {blocos.map(({ a, inicio, duracao, colunas, coluna }) => {
                   const cor = corDo(a);
                   const s = situacao(a);
                   return (
@@ -775,7 +790,7 @@ function VisaoGrade({
                       )}
                       style={{
                         top: (inicio / 60) * HORA_PX + 1,
-                        height: (DURACAO_MIN / 60) * HORA_PX - 3,
+                        height: (duracao / 60) * HORA_PX - 3,
                         left: `calc(${(coluna / colunas) * 100}% + 2px)`,
                         width: `calc(${100 / colunas}% - 4px)`,
                         borderLeftColor: cor,
@@ -786,7 +801,8 @@ function VisaoGrade({
                         {tituloNaAgenda(a)}
                       </span>
                       <span className="block truncate text-[var(--color-muted)]">
-                        {hora(horarioNaGrade(a)!)} · {a.deal.nome}
+                        {hora(horarioNaGrade(a)!)}
+                        {a.dueAt && a.endAt && duracaoMin(a.dueAt, a.endAt) ? ` – ${hora(a.endAt)}` : ""} · {a.deal.nome}
                       </span>
                     </button>
                   );
@@ -858,8 +874,11 @@ function VisaoAgenda({
                     {a.doneAt && <Check className="size-3.5" strokeWidth={3} />}
                   </button>
                   <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: corDo(a) }} />
-                  <span className="w-14 shrink-0 text-sm tabular-nums text-[var(--color-muted)]">
+                  <span className="w-14 shrink-0 text-sm leading-tight tabular-nums text-[var(--color-muted)]">
                     {a.dueAt ? hora(a.dueAt) : "—"}
+                    {a.dueAt && a.endAt && duracaoMin(a.dueAt, a.endAt) && (
+                      <span className="block text-xs">{`– ${hora(a.endAt)}`}</span>
+                    )}
                   </span>
                   <button onClick={() => onAbrir(a.id)} className="min-w-0 flex-1 truncate text-left text-sm">
                     <span className={cn("font-semibold", a.doneAt && "text-[var(--color-muted)] line-through")}>
@@ -1476,7 +1495,9 @@ function Detalhe({
       <dl className="mt-5 space-y-3 text-sm">
         {a.dueAt && (
           <Linha icone={Clock} titulo="Para">
-            {new Date(a.dueAt).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} às {hora(a.dueAt)}
+            {a.endAt && duracaoMin(a.dueAt, a.endAt)
+              ? formatarPeriodo(a.dueAt, a.endAt)
+              : `${new Date(a.dueAt).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} às ${hora(a.dueAt)}`}
           </Linha>
         )}
         <Linha icone={User} titulo="Lead">
@@ -1550,8 +1571,7 @@ function CriarAtividade({
   const [titulo, setTitulo] = useState("");
   const [tipo, setTipo] = useState<string>("FOLLOW_UP");
   const { proprios, recarregar } = useTiposProprios();
-  const [data, setData] = useState(inicial.data);
-  const [horaStr, setHoraStr] = useState(inicial.hora);
+  const [periodo, setPeriodo] = useState(() => periodoInicial(null, null, inicial));
   const [busca, setBusca] = useState("");
   const [lead, setLead] = useState<{ id: string; nome: string } | null>(leadInicial);
   const equipe = useEquipe();
@@ -1566,8 +1586,9 @@ function CriarAtividade({
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!lead) return setErro("Escolha o lead.");
-    const dueAt = juntarDataHora(data, horaStr);
+    const { dueAt, endAt, erro: erroPeriodo } = periodoParaISO(periodo);
     if (!dueAt) return setErro("Escolha a data.");
+    if (erroPeriodo) return setErro(erroPeriodo);
     setSalvando(true);
     setErro(null);
     const res = await fetch(`/api/deals/${lead.id}/activities`, {
@@ -1577,6 +1598,7 @@ function CriarAtividade({
         ...semNulo(tipoDaChave(tipo)),
         title: titulo.trim() || undefined,
         dueAt,
+        ...(endAt ? { endAt } : {}),
         ...(responsavel === "lead" ? {} : { assignedToId: responsavel || null }),
       }),
     }).catch(() => null);
@@ -1610,8 +1632,9 @@ function CriarAtividade({
 
         <div className="mt-4 flex gap-2">
           <Clock className="mt-2.5 size-4 shrink-0 text-[var(--color-muted)]" />
-          <input type="date" value={data} onChange={(e) => setData(e.target.value)} className={campo} />
-          <input type="time" value={horaStr} onChange={(e) => setHoraStr(e.target.value)} className={cn(campo, "w-28")} />
+          <div className="min-w-0 flex-1">
+            <PeriodoAtividade valor={periodo} onChange={setPeriodo} campo={campo} />
+          </div>
         </div>
 
         <div className="mt-3 flex gap-2">

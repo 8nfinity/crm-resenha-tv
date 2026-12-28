@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -5,17 +6,28 @@ import { upsertContact } from "@/lib/ingest";
 import { createDealForContact, moveDealToStage, recalculateScore } from "@/lib/deals";
 import { avisarMudanca } from "@/lib/eventos";
 import { usuarioAtual } from "@/lib/auth/usuario";
-import { emailValido, normalizarTelefone } from "@/lib/cadastro-lead";
+import { dataDeFechamento, emailValido, jidManual, linhasPreenchidas, normalizarTelefone } from "@/lib/cadastro-lead";
 import { responsavelValido } from "@/lib/equipe";
 
 export const runtime = "nodejs";
 
+const linha = z.object({ valor: z.string().trim().max(160), tipo: z.string().trim().max(30).default("Outro") });
+
 const schema = z.object({
-  nome: z.string().trim().min(1).max(120),
-  telefone: z.string().trim().min(1).max(40),
-  email: z.string().trim().max(160).optional().default(""),
-  empresa: z.string().trim().max(120).optional().default(""),
+  /** Título do negócio (obrigatório). */
+  titulo: z.string().trim().min(1).max(160),
+  /** Organização (obrigatória). */
+  organizacao: z.string().trim().min(1).max(120),
+  /** Pessoa de contato. */
+  pessoa: z.string().trim().max(120).optional().default(""),
+  telefones: z.array(linha).max(10).optional().default([]),
+  emails: z.array(linha).max(10).optional().default([]),
   valor: z.number().min(0).max(1_000_000_000).nullable().optional(),
+  /** Chance de fechar, de 0 a 100. */
+  probabilidade: z.number().int().min(0).max(100).nullable().optional(),
+  /** Data de fechamento esperada, "AAAA-MM-DD". */
+  fechamentoEsperado: z.string().trim().optional().default(""),
+  /** Canal de origem. */
   origem: z.string().trim().max(60).optional().default(""),
   observacao: z.string().trim().max(5000).optional().default(""),
   /** Coluna onde o lead entra (define o funil). */
@@ -29,20 +41,34 @@ const schema = z.object({
 /**
  * Cadastra um lead à mão (botão "Novo lead" do funil).
  *
- * O contato fica ligado a um número de WhatsApp do CRM, como os que chegam
- * sozinhos: quando a pessoa mandar mensagem, a conversa cai neste mesmo card.
- * Telefone que já é lead não vira outro card — a resposta aponta o existente.
+ * Só o título e a organização são obrigatórios. Com telefone, o contato fica
+ * ligado a um número de WhatsApp do CRM, como os que chegam sozinhos: quando a
+ * pessoa mandar mensagem, a conversa cai neste mesmo card. Telefone que já é
+ * lead não vira outro card — a resposta aponta o existente. Sem telefone, o
+ * lead nasce com um contato próprio, sem WhatsApp.
  */
 export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: "Preencha nome, telefone e a coluna." }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: "Preencha o título, a organização e a coluna." }, { status: 400 });
   const d = parsed.data;
 
-  const telefone = normalizarTelefone(d.telefone);
-  if (!telefone) {
-    return NextResponse.json({ error: "Telefone inválido. Use DDD + número, ex.: (51) 98540-9366. De outro país, com +." }, { status: 400 });
+  const telefonesDigitados = linhasPreenchidas(d.telefones);
+  const telefones = [];
+  for (const t of telefonesDigitados) {
+    const normal = normalizarTelefone(t.valor);
+    if (!normal) {
+      return NextResponse.json({ error: `Telefone inválido: ${t.valor}. Use DDD + número, ex.: (51) 98540-9366. De outro país, com +.` }, { status: 400 });
+    }
+    telefones.push({ normal, tipo: t.tipo });
   }
-  if (d.email && !emailValido(d.email)) return NextResponse.json({ error: "E-mail inválido." }, { status: 400 });
+  const emails = linhasPreenchidas(d.emails);
+  const ruim = emails.find((e) => !emailValido(e.valor));
+  if (ruim) return NextResponse.json({ error: `E-mail inválido: ${ruim.valor}.` }, { status: 400 });
+  let fechamento: Date | null = null;
+  if (d.fechamentoEsperado) {
+    fechamento = dataDeFechamento(d.fechamentoEsperado);
+    if (!fechamento) return NextResponse.json({ error: "Data de fechamento inválida." }, { status: 400 });
+  }
 
   const [coluna, conta, usuario, ownerId] = await Promise.all([
     prisma.stage.findUnique({ where: { id: d.stageId }, select: { id: true } }),
@@ -56,12 +82,21 @@ export async function POST(request: Request) {
   if (!coluna) return NextResponse.json({ error: "Coluna não encontrada." }, { status: 400 });
   if (!conta) return NextResponse.json({ error: "Conecte um número de WhatsApp antes de cadastrar leads." }, { status: 400 });
 
-  const contato = await upsertContact({ accountId: conta.id, waJid: `${telefone}@s.whatsapp.net` });
-  if (contato.ignoredAt) {
-    return NextResponse.json(
-      { error: "Esse contato está na lista de ignorados (Configurações → Etiquetas). Tire de lá antes de cadastrar." },
-      { status: 409 },
-    );
+  // O primeiro telefone é o do WhatsApp; os outros ficam só como registro.
+  const principal = telefones[0]?.normal ?? null;
+  let contato;
+  if (principal) {
+    contato = await upsertContact({ accountId: conta.id, waJid: `${principal}@s.whatsapp.net` });
+    if (contato.ignoredAt) {
+      return NextResponse.json(
+        { error: "Esse contato está na lista de ignorados (Configurações → Etiquetas). Tire de lá antes de cadastrar." },
+        { status: 409 },
+      );
+    }
+  } else {
+    contato = await prisma.contact.create({
+      data: { accountId: conta.id, waJid: jidManual(randomUUID()), isGroup: false },
+    });
   }
 
   const existente = await prisma.deal.findUnique({ where: { contactId: contato.id }, select: { id: true, archivedAt: true } });
@@ -72,9 +107,9 @@ export async function POST(request: Request) {
   await prisma.contact.update({
     where: { id: contato.id },
     data: {
-      savedName: d.nome,
-      ...(d.email ? { email: d.email } : {}),
-      ...(d.empresa ? { empresa: d.empresa } : {}),
+      savedName: d.pessoa || d.organizacao,
+      empresa: d.organizacao,
+      ...(emails[0] ? { email: emails[0].valor } : {}),
     },
   });
 
@@ -91,7 +126,12 @@ export async function POST(request: Request) {
   await prisma.deal.update({
     where: { id: dealId },
     data: {
+      title: d.titulo,
       ...(d.valor !== undefined && d.valor !== null ? { value: d.valor } : {}),
+      ...(d.probabilidade !== undefined && d.probabilidade !== null ? { probability: d.probabilidade } : {}),
+      ...(fechamento ? { expectedCloseAt: fechamento } : {}),
+      ...(telefonesDigitados.length ? { telefones: telefonesDigitados } : {}),
+      ...(emails.length ? { emails } : {}),
       ...(d.origem ? { origem: d.origem } : {}),
       ...(ownerId !== undefined ? { ownerId } : {}),
     },

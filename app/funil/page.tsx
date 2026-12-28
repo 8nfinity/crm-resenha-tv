@@ -49,8 +49,10 @@ export default async function FunilPage({
   // campos são buscados duas vezes, só que ao mesmo tempo que o resto, então
   // custam zero de tempo adicional. Com o banco a 200ms de distância, o que
   // importa é o número de RODADAS, não o de consultas.
-  const [stages, deals, campos, contas] = await Promise.all([
+  const [stages, todasAsColunas, deals, campos, contas] = await Promise.all([
     getStages(funil.id),
+    // O cadastro de lead escolhe o funil e a etapa: precisa das colunas de todos.
+    getStages(),
     getDealCards(undefined, funil.id),
     listarCampos(),
     // Para o cadastro de lead: a qual número de WhatsApp ele pertence.
@@ -67,7 +69,9 @@ export default async function FunilPage({
           negócios; à direita os sinais de atenção. */}
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2.5 sm:px-6">
         <NovoLead
-          colunas={stages}
+          funis={funis.map((f) => ({ id: f.id, name: f.name }))}
+          funilAtualId={funil.id}
+          colunas={todasAsColunas}
           contas={contas.map((c) => ({ id: c.id, nome: c.label ?? (c.phone ? `+${c.phone}` : c.instanceName) }))}
         />
         <SeletorDeFunil atual={{ id: funil.id, name: funil.name }} />

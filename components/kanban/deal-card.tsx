@@ -75,11 +75,14 @@ export function DealCardView({
           </p>
           {/* O número do lead em todo card. Sem ele (o WhatsApp só mandou o
               código interno da pessoa), diz isso em vez de esconder. */}
+          {deal.contact.empresa && deal.contact.empresa !== deal.title && (
+            <p className="mt-0.5 truncate text-xs text-[var(--color-muted)]" title="Organização">{deal.contact.empresa}</p>
+          )}
           {deal.contact.phone ? (
             deal.contact.phone !== deal.title && (
               <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--color-muted)]">{deal.contact.phone}</p>
             )
-          ) : (
+          ) : deal.contact.manual ? null : (
             <p
               className="mt-0.5 truncate text-xs italic text-[var(--color-muted)]"
               title="O WhatsApp só informou o código interno desta pessoa. O número aparece quando ela mandar mensagem — e, se houver um card repetido, o CRM junta os dois."

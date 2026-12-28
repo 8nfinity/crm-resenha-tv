@@ -263,6 +263,14 @@ model Deal {
   /// De onde veio o lead ("Instagram", "Indicação"…), no cadastro manual.
   origem            String?
 
+  /// Chance de fechar (0-100), do cadastro estilo Pipedrive.
+  probability       Int?
+  /// Data de fechamento esperada.
+  expectedCloseAt   DateTime?
+  /// Telefones e e-mails do cadastro, com o tipo: [{ valor, tipo }].
+  telefones         Json?
+  emails            Json?
+
   /// Pessoa do time responsável pelo lead. Nula: ninguém ainda.
   ownerId String?
 
@@ -365,7 +373,10 @@ model Activity {
   type      ActivityType
   title     String?
   notes     String?      @db.Text
+  /// Início do compromisso (o "prazo").
   dueAt     DateTime?
+  /// Fim do compromisso. Nulo: só tem hora de início.
+  endAt     DateTime?
   doneAt    DateTime?
   /// Quem criou (para saber a quem avisar quando o lead não tem vendedor).
   createdById String?

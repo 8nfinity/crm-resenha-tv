@@ -25,6 +25,8 @@ export type AtividadeCalendario = {
   title: string | null;
   notes: string | null;
   dueAt: string | null;
+  /** Fim do compromisso; nulo quando só tem hora de início. */
+  endAt: string | null;
   doneAt: string | null;
   createdAt: string;
   /** Número do follow-up no lead (1º, 2º…); nulo para os outros tipos. */
@@ -51,6 +53,7 @@ const CAMPOS = {
   title: true,
   notes: true,
   dueAt: true,
+  endAt: true,
   doneAt: true,
   createdAt: true,
   createdBy: { select: { id: true, name: true } },
@@ -114,6 +117,7 @@ async function montar(linhas: Linha[]): Promise<AtividadeCalendario[]> {
     title: a.title,
     notes: a.notes,
     dueAt: a.dueAt?.toISOString() ?? null,
+    endAt: a.endAt?.toISOString() ?? null,
     doneAt: a.doneAt?.toISOString() ?? null,
     createdAt: a.createdAt.toISOString(),
     numero: numeros.get(a.id) ?? null,

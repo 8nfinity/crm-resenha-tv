@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
-import { chaveDia, chaveDoTipo, juntarDataHora, tipoDaChave } from "@/lib/atividades";
+import { chaveDoTipo, periodoInicial, periodoParaISO, tipoDaChave } from "@/lib/atividades";
 import { SeletorDeTipo, useTiposProprios } from "@/components/tipos-atividade";
 import { SeletorDePessoa, useEquipe } from "@/components/equipe";
+import { PeriodoAtividade } from "@/components/periodo-atividade";
 
 export type AtividadeEditavel = {
   id: string;
@@ -13,15 +14,11 @@ export type AtividadeEditavel = {
   title: string | null;
   notes?: string | null;
   dueAt: string | null;
+  /** Fim do compromisso, quando tem. */
+  endAt?: string | null;
   /** Quem vai fazer hoje (a pessoa atribuída ou, sem ela, quem criou). */
   responsavel?: { id: string; nome: string } | null;
 };
-
-/** "14:30" no fuso de quem está vendo. */
-function horaLocal(iso: string): string {
-  const d = new Date(iso);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
 
 /**
  * Editar uma atividade já criada: tipo, título, data, hora e anotações. O
@@ -41,8 +38,10 @@ export function EditarAtividade({
   const [tipo, setTipo] = useState(chaveDoTipo(atividade));
   const [titulo, setTitulo] = useState(atividade.title ?? "");
   const [notas, setNotas] = useState(atividade.notes ?? "");
-  const [data, setData] = useState(atividade.dueAt ? chaveDia(atividade.dueAt) : "");
-  const [hora, setHora] = useState(atividade.dueAt ? horaLocal(atividade.dueAt) : "09:00");
+  // Atividade sem data (registrada como feita): o formulário abre vazio, e só vira prazo se você escolher uma data.
+  const [periodo, setPeriodo] = useState(() => ({
+    ...periodoInicial(atividade.dueAt, atividade.endAt, { data: "", hora: "09:00" }),
+  }));
   const equipe = useEquipe();
   const [responsavel, setResponsavel] = useState(atividade.responsavel?.id ?? "");
   const [salvando, setSalvando] = useState(false);
@@ -50,6 +49,8 @@ export function EditarAtividade({
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
+    const { dueAt, endAt, erro: erroPeriodo } = periodoParaISO(periodo);
+    if (erroPeriodo) return setErro(erroPeriodo);
     setSalvando(true);
     setErro(null);
     const { type, kindId } = tipoDaChave(tipo);
@@ -62,7 +63,9 @@ export function EditarAtividade({
         title: titulo.trim() || null,
         notes: notas.trim() || null,
         // Sem data: a atividade fica "sem data" (vale para o que foi registrado como feito).
-        dueAt: data ? juntarDataHora(data, hora) : null,
+        dueAt: periodo.data ? dueAt : null,
+        // Sem hora de fim (ou sem data), o fim some.
+        endAt: periodo.data ? endAt : null,
         // Só manda se mudou: quem nunca foi atribuído continua "quem criou".
         ...(responsavel !== (atividade.responsavel?.id ?? "") ? { assignedToId: responsavel || null } : {}),
       }),
@@ -79,16 +82,7 @@ export function EditarAtividade({
     <form onSubmit={salvar} className="flex flex-col gap-2">
       <SeletorDeTipo valor={tipo} onChange={setTipo} proprios={proprios} onMudouTipos={recarregar} />
       <input value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Título (opcional)" maxLength={200} className={campo} />
-      <div className="flex gap-2">
-        <label className="flex-1">
-          <span className="mb-1 block text-[10px] uppercase tracking-wide text-[var(--color-muted)]">Data</span>
-          <input type="date" value={data} onChange={(e) => setData(e.target.value)} className={campo} />
-        </label>
-        <label className="w-28">
-          <span className="mb-1 block text-[10px] uppercase tracking-wide text-[var(--color-muted)]">Hora</span>
-          <input type="time" value={hora} onChange={(e) => setHora(e.target.value)} disabled={!data} className={campo} />
-        </label>
-      </div>
+      <PeriodoAtividade valor={periodo} onChange={setPeriodo} campo={campo} rotulos />
       <label>
         <span className="mb-1 block text-[10px] uppercase tracking-wide text-[var(--color-muted)]">Responsável</span>
         <SeletorDePessoa

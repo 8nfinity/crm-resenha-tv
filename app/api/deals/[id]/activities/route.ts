@@ -5,6 +5,7 @@ import { ActivityType } from "@/lib/generated/prisma/client";
 import { avisarMudanca } from "@/lib/eventos";
 import { usuarioAtual } from "@/lib/auth/usuario";
 import { responsavelValido } from "@/lib/equipe";
+import { fimValido } from "@/lib/atividades";
 
 const bodySchema = z.object({
   type: z.enum(["FOLLOW_UP", "MEETING", "CALL", "PROPOSAL", "OTHER"]),
@@ -13,6 +14,8 @@ const bodySchema = z.object({
   title: z.string().trim().max(200).optional(),
   notes: z.string().trim().max(5000).optional(),
   dueAt: z.iso.datetime().optional(),
+  /** Fim do compromisso (precisa de dueAt e vir depois dele). */
+  endAt: z.iso.datetime().optional(),
   doneAt: z.iso.datetime().optional(),
   /** Quem vai fazer. Sem o campo: o responsável pelo lead; nulo: quem criou. */
   assignedToId: z.string().nullable().optional(),
@@ -36,7 +39,11 @@ export async function POST(
     );
   }
 
-  const { type, kindId, title, notes, dueAt, doneAt } = parsed.data;
+  const { type, kindId, title, notes, dueAt, endAt, doneAt } = parsed.data;
+  if (endAt && !dueAt) return NextResponse.json({ error: "Para marcar o fim, escolha o início." }, { status: 400 });
+  if (endAt && dueAt && !fimValido(dueAt, endAt)) {
+    return NextResponse.json({ error: "O fim precisa ser depois do início." }, { status: 400 });
+  }
   if (kindId && !(await prisma.activityKind.findUnique({ where: { id: kindId }, select: { id: true } }))) {
     return NextResponse.json({ error: "Esse tipo não existe mais" }, { status: 400 });
   }
@@ -58,6 +65,7 @@ export async function POST(
       title,
       notes,
       dueAt: dueAt ? new Date(dueAt) : null,
+      endAt: endAt ? new Date(endAt) : null,
       doneAt: doneAt ? new Date(doneAt) : null,
       createdById: autor?.id ?? null,
       assignedToId,

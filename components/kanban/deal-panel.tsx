@@ -29,6 +29,12 @@ type DealDetail = {
   };
   /** De onde veio (cadastro manual). */
   origem?: string | null;
+  /** Cadastro estilo Pipedrive. */
+  title?: string | null;
+  probability?: number | null;
+  expectedCloseAt?: string | null;
+  telefones?: { valor: string; tipo: string }[] | null;
+  emails?: { valor: string; tipo: string }[] | null;
   /** Pessoa do time responsável pelo lead. */
   owner: { id: string; name: string } | null;
   messages: {
@@ -700,7 +706,9 @@ export function DealPanel({
                   />
                 ) : (
                   <p className="select-all text-xs tabular-nums text-[var(--color-muted)]">
-                    {deal.contact.phone ?? (
+                    {deal.contact.phone ?? (deal.contact.waJid.startsWith("manual:") ? (
+                      <span className="italic">Sem telefone</span>
+                    ) : (
                       <>
                         <span
                           className="italic"
@@ -717,11 +725,37 @@ export function DealPanel({
                           </button>
                         )}
                       </>
-                    )}
+                    ))}
                   </p>
                 )}
                 {erroEdicao && <p className="mt-1 text-xs text-[var(--color-hot)]">{erroEdicao}</p>}
                 {/* Dados do cadastro manual, quando existem. */}
+                {(deal.telefones?.length ?? 0) > 1 && (
+                  <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs tabular-nums text-[var(--color-muted)]">
+                    {deal.telefones!.slice(1).map((t) => (
+                      <span key={t.valor}>
+                        {t.valor} <span className="opacity-70">({t.tipo})</span>
+                      </span>
+                    ))}
+                  </p>
+                )}
+                {(deal.emails?.length ?? 0) > 1 && (
+                  <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-[var(--color-muted)]">
+                    {deal.emails!.slice(1).map((e) => (
+                      <a key={e.valor} href={`mailto:${e.valor}`} className="hover:text-[var(--color-text)] hover:underline">
+                        {e.valor} <span className="opacity-70">({e.tipo})</span>
+                      </a>
+                    ))}
+                  </p>
+                )}
+                {(deal.probability != null || deal.expectedCloseAt) && (
+                  <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-[var(--color-muted)]">
+                    {deal.probability != null && <span>Probabilidade: {deal.probability}%</span>}
+                    {deal.expectedCloseAt && (
+                      <span>Fechamento esperado: {new Date(deal.expectedCloseAt).toLocaleDateString("pt-BR", { timeZone: "UTC" })}</span>
+                    )}
+                  </p>
+                )}
                 {(deal.contact.empresa || deal.contact.email || deal.origem) && (
                   <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-[var(--color-muted)]">
                     {deal.contact.empresa && <span>{deal.contact.empresa}</span>}

@@ -13,10 +13,10 @@ const prisma = new PrismaClient({ adapter });
 // e criar novos pela interface sem tocar em código.
 const STAGES = [
   { name: "Novo lead", order: 0, color: "#94a3b8" },
-  { name: "Contato feito", order: 1, color: "#38bdf8" },
-  { name: "Qualificado", order: 2, color: "#818cf8" },
-  { name: "Reunião agendada", order: 3, color: "#c084fc" },
-  { name: "Proposta enviada", order: 4, color: "#fbbf24" },
+  { name: "Qualificado", order: 1, color: "#818cf8" },
+  { name: "Reunião agendada", order: 2, color: "#c084fc" },
+  { name: "Em negociação", order: 3, color: "#fbbf24" },
+  { name: "Repescagem futura", order: 4, color: "#fb923c" },
   { name: "Ganho", order: 5, color: "#34d399", isWon: true },
   { name: "Perdido", order: 6, color: "#f87171", isLost: true },
 ];
