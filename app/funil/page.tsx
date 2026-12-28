@@ -59,9 +59,14 @@ export default async function FunilPage({
     prisma.whatsAppAccount.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, label: true, instanceName: true, phone: true } }),
   ]);
 
-  const hot = deals.filter((d) => d.score >= 70).length;
-  const stalled = deals.filter((d) => d.daysInStage >= 7).length;
-  const total = deals.reduce((s, d) => s + (d.value ?? 0), 0);
+  // O quadro mostra só as etapas em andamento. Ganho e Perdido continuam existindo
+  // (as métricas de ganhos e perdas dependem delas), mas não viram colunas aqui.
+  const colunas = stages.filter((s) => !s.isWon && !s.isLost);
+  const abertos = deals.filter((d) => !d.fechado);
+
+  const hot = abertos.filter((d) => d.score >= 70).length;
+  const stalled = abertos.filter((d) => d.daysInStage >= 7).length;
+  const total = abertos.reduce((s, d) => s + (d.value ?? 0), 0);
 
   return (
     <>
@@ -78,7 +83,7 @@ export default async function FunilPage({
         <p className="text-sm tabular-nums text-[var(--color-muted)]">
           <strong className="text-[var(--color-text)]">{formatCurrency(total) ?? "R$ 0"}</strong>
           {" · "}
-          {deals.length} {deals.length === 1 ? "negócio" : "negócios"}
+          {abertos.length} {abertos.length === 1 ? "negócio" : "negócios"}
         </p>
         <div className="ml-auto flex items-center gap-2 text-xs">
           <span className="rounded-md border px-2.5 py-1 text-[var(--color-muted)]">
@@ -90,12 +95,12 @@ export default async function FunilPage({
         </div>
       </header>
 
-      {stages.length === 0 ? (
+      {colunas.length === 0 ? (
         <EmptyState
           title="Este funil não tem colunas"
           body="Crie uma coluna para começar a receber leads aqui."
         />
-      ) : deals.length === 0 && funis.length === 1 ? (
+      ) : abertos.length === 0 && funis.length === 1 ? (
         <EmptyState
           title="Seu funil está vazio"
           body="Conecte o WhatsApp e importe seus contatos para começar."
@@ -104,7 +109,7 @@ export default async function FunilPage({
       ) : (
         // Com vários funis, um funil vazio ainda mostra as colunas: é nelas que
         // você arrasta, etiqueta ou move os leads para cá.
-        <Board key={funil.id} pipelineId={funil.id} stages={stages} deals={deals} campos={campos} leadInicial={doLead?.id ?? null} buscaInicial={params.busca ?? ""} />
+        <Board key={funil.id} pipelineId={funil.id} stages={colunas} deals={abertos} campos={campos} leadInicial={doLead?.id ?? null} buscaInicial={params.busca ?? ""} />
       )}
     </>
   );
